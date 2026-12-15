@@ -17,7 +17,7 @@ export function attendanceAction(action, clock) {
   const perform = action === 'check-in' ? checkIn : checkOut;
   const sendToday = today(clock);
   return async (req, res) => {
-    await perform(req.user._id, clock());
+    await perform(req.user, clock());
     if (action === 'check-in') res.status(201);
     await sendToday(req, res);
   };

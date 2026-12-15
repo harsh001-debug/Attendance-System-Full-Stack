@@ -19,6 +19,7 @@ export function errorMessage(error) {
 export const auth = {
   me: (signal) => api.get('/auth/me', { signal }),
   login: (body) => api.post('/auth/login', body),
+  requestSignupCode: (body) => api.post('/auth/register/code', body, { timeout: 30000 }),
   register: (body) => api.post('/auth/register', body),
   logout: () => api.post('/auth/logout'),
 };
@@ -30,9 +31,27 @@ export const attendance = {
   summary: (params, signal) => api.get('/attendance/summary', { params, signal }),
 };
 
+export const workCalendar = {
+  month: (month, signal) => api.get('/work-calendar', { params: { month }, signal }),
+  save: (date, { setting, reason, important }) => {
+    const path = '/hr/work-calendar/' + encodeURIComponent(date);
+    return setting === 'default' ? api.delete(path) : api.put(path, { workingDay: setting === 'working', reason, important });
+  },
+};
+
+export const notifications = {
+  list: (signal) => api.get('/notifications', { signal }),
+  markRead: (through) => api.put('/notifications/read', { through }),
+};
+
 export const hr = {
   dashboard: (signal) => api.get('/hr/dashboard', { signal }),
   employees: (params, signal) => api.get('/hr/employees', { params, signal }),
   attendance: (params, signal) => api.get('/hr/attendance', { params, signal }),
   reports: (params, signal) => api.get('/hr/reports', { params, signal }),
+  applyBulkLeaveDeduction: (date, type) => api.put('/hr/leave-deductions/bulk', { date, type }),
+  saveLeaveDeduction: (employee, date, type) => {
+    const path = '/hr/leave-deductions/' + encodeURIComponent(employee) + '/' + encodeURIComponent(date);
+    return type ? api.put(path, { type }) : api.delete(path);
+  },
 };

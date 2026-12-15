@@ -5,10 +5,13 @@ import helmet from 'helmet';
 import apiRoutes from './routes/api.js';
 import { verifyOrigin } from './middleware/auth.js';
 import { errorHandler } from './utils/errors.js';
+import { createSignupMailer } from './services/email.js';
 
 const dist = fileURLToPath(new URL('../client/dist/', import.meta.url));
 
-export function createApp(config, { clock = () => new Date(), serveClient = config.production } = {}) {
+export function createApp(config, {
+  clock = () => new Date(), serveClient = config.production, sendCode = createSignupMailer(config.smtp),
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet({
@@ -25,7 +28,7 @@ export function createApp(config, { clock = () => new Date(), serveClient = conf
     next();
   });
   app.use('/api', verifyOrigin(config.origin), express.json({ limit: '16kb' }), cookieParser());
-  app.use('/api', apiRoutes(config, clock));
+  app.use('/api', apiRoutes(config, clock, sendCode));
   app.use('/api', (_req, res) => res.status(404).json({ message: 'API endpoint not found.' }));
 
   if (serveClient) {

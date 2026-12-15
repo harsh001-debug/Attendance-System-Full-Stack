@@ -1,7 +1,22 @@
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { isEmail } from '../utils/validation.js';
 
 dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)), quiet: true });
+
+function smtpConfig(env) {
+  const host = env.SMTP_HOST?.trim();
+  const user = env.SMTP_USER?.trim();
+  const password = env.SMTP_PASSWORD;
+  const from = (env.SMTP_FROM || user)?.trim();
+  if (![host, user, password, env.SMTP_FROM?.trim()].some(Boolean)) return null;
+
+  const port = Number(env.SMTP_PORT || 587);
+  if (!host || !user || !password || !from || !isEmail(from) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, and a valid SMTP_FROM address.');
+  }
+  return { host, user, password, from, port };
+}
 
 export function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
@@ -21,5 +36,8 @@ export function loadConfig(env = process.env) {
   }
   if (production && origin.protocol !== 'https:') throw new Error('APP_ORIGIN must use HTTPS in production.');
 
-  return { production, port, mongoUri, jwtSecret, origin: origin.origin };
+  const hrSignupEmails = (env.HR_SIGNUP_EMAILS ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+  if (hrSignupEmails.some((email) => !isEmail(email))) throw new Error('HR_SIGNUP_EMAILS must contain valid email addresses.');
+
+  return { production, port, mongoUri, jwtSecret, origin: origin.origin, hrSignupEmails, smtp: smtpConfig(env) };
 }

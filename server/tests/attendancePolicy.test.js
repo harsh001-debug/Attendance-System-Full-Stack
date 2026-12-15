@@ -15,9 +15,20 @@ describe('attendance policy', () => {
   );
 
   it('calculates leave only for finalized statuses', () => {
-    expect(calculateLeaveDeduction({
-      PRESENT: 18, HALF_DAY: 2, ABSENT: 2, WEEK_OFF: 8, IN_PROGRESS: 1, NOT_MARKED: 1,
-    })).toBe(3);
+    const date = '2026-12-04';
+    const statuses = ['PRESENT', 'HALF_DAY', 'HALF_DAY', 'ABSENT', 'ABSENT', 'IN_PROGRESS', 'NOT_MARKED'];
+    const rows = statuses.map((status) => reportRow(date, date, date, { status }));
+    expect(calculateLeaveDeduction(rows)).toBe(3);
+  });
+
+  it('uses an HR deduction instead of adding it to an automatic deduction', () => {
+    const day = '2026-12-04';
+    const row = reportRow(day, day, day, { status: 'ABSENT' }, { type: 'HALF_DAY' });
+    expect(row).toMatchObject({ status: 'ABSENT', automaticLeaveDeduction: 1, leaveDeduction: 0.5, manualLeaveType: 'HALF_DAY' });
+    expect(summarize([row]).leaveDeduction).toBe(0.5);
+    const weekend = reportRow('2026-12-05', '2026-12-05', day, null, { type: 'FULL_DAY' });
+    expect(weekend).toMatchObject({ status: 'WEEK_OFF', automaticLeaveDeduction: 0, leaveDeduction: 1, manualLeaveType: 'FULL_DAY' });
+    expect(summarize([weekend]).leaveDeduction).toBe(1);
   });
 
   it('recognizes the Kolkata date boundary without using the host timezone', () => {

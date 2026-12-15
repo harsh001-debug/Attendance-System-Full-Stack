@@ -5,14 +5,18 @@ const monthFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month
 
 export const statusLabels = {
   PRESENT: 'Present', HALF_DAY: 'Half day', ABSENT: 'Absent', IN_PROGRESS: 'In progress',
-  NOT_MARKED: 'Not marked', WEEK_OFF: 'Week off',
+  NOT_MARKED: 'Not marked', WEEK_OFF: 'Day off',
 };
 
-export function currentMonth(timezone) {
+export function currentBusinessDate(timezone) {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone, year: 'numeric', month: '2-digit',
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(new Date());
-  return ['year', 'month'].map((type) => parts.find((part) => part.type === type).value).join('-');
+  return ['year', 'month', 'day'].map((type) => parts.find((part) => part.type === type).value).join('-');
+}
+
+export function currentMonth(timezone) {
+  return currentBusinessDate(timezone).slice(0, 7);
 }
 
 export function formatDate(day) {

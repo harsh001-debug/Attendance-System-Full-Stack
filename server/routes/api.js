@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import mongoose from 'mongoose';
-import { login, logout, me, register } from '../controllers/auth.js';
+import { login, logout, me, register, requestSignupCode } from '../controllers/auth.js';
 import { attendanceAction, personalReport, today } from '../controllers/attendance.js';
-import { directory, hrDashboard, hrReport } from '../controllers/hr.js';
+import { directory, hrBulkLeaveDeduction, hrDashboard, hrLeaveDeduction, hrReport } from '../controllers/hr.js';
+import { listNotifications, readNotifications } from '../controllers/notifications.js';
+import { calendarMonth, updateWorkday } from '../controllers/workCalendar.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 
 function authLimit(limit) {
@@ -13,7 +15,7 @@ function authLimit(limit) {
   });
 }
 
-export default function apiRoutes(config, clock) {
+export default function apiRoutes(config, clock, sendCode) {
   const api = Router();
   const signedIn = authenticate(config);
   const employee = Router();
@@ -23,10 +25,14 @@ export default function apiRoutes(config, clock) {
     const ready = mongoose.connection.readyState === 1;
     res.status(ready ? 200 : 503).json({ data: { status: ready ? 'ok' : 'unavailable' } });
   });
-  api.post('/auth/register', authLimit(15), register(clock));
+  api.post('/auth/register/code', authLimit(12), requestSignupCode(config, clock, sendCode));
+  api.post('/auth/register', authLimit(30), register(config, clock));
   api.post('/auth/login', authLimit(15), login(config));
   api.post('/auth/logout', logout(config));
   api.get('/auth/me', signedIn, me);
+  api.get('/work-calendar', signedIn, calendarMonth(clock));
+  api.get('/notifications', signedIn, listNotifications);
+  api.put('/notifications/read', signedIn, readNotifications(clock));
 
   employee.use(signedIn, authorize('EMPLOYEE'));
   employee.post('/check-in', attendanceAction('check-in', clock));
@@ -40,6 +46,11 @@ export default function apiRoutes(config, clock) {
   hr.get('/employees', directory(clock));
   hr.get('/attendance', hrReport('attendance', clock));
   hr.get('/reports', hrReport('reports', clock));
+  hr.put('/work-calendar/:date', updateWorkday(clock));
+  hr.delete('/work-calendar/:date', updateWorkday(clock, true));
+  hr.put('/leave-deductions/bulk', hrBulkLeaveDeduction(clock));
+  hr.put('/leave-deductions/:employee/:date', hrLeaveDeduction(clock));
+  hr.delete('/leave-deductions/:employee/:date', hrLeaveDeduction(clock, true));
 
   api.use('/attendance', employee);
   api.use('/hr', hr);

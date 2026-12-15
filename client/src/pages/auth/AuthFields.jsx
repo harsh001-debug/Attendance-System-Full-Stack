@@ -1,0 +1,26 @@
+import { useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+
+export function Field({ label, name, ...props }) {
+  return <label className="field auth-field" htmlFor={name}>
+    {label}
+    <input id={name} name={name} required {...props} />
+  </label>;
+}
+
+export function PasswordField({ registration = false }) {
+  const [visible, setVisible] = useState(false);
+  return <div className="field auth-field">
+    <label htmlFor="password">Password</label>
+    <div className="password-field">
+      <input id="password" name="password" required type={visible ? 'text' : 'password'}
+        autoComplete={registration ? 'new-password' : 'current-password'}
+        minLength={registration ? 8 : 1} maxLength={72} aria-describedby={registration ? 'password-hint' : undefined} />
+      <button type="button" className="icon-button password-toggle" aria-label={visible ? 'Hide password' : 'Show password'}
+        onClick={() => setVisible(!visible)}>
+        {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+      </button>
+    </div>
+    {registration && <small id="password-hint" className="muted">Use at least 8 characters.</small>}
+  </div>;
+}

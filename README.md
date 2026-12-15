@@ -6,17 +6,18 @@ AttendFlow is an employee attendance management system built for a MERN technica
 
 | Requirement | Implementation |
 | --- | --- |
-| Employee login and registration | Public registration, sign-in, sign-out, and cookie-based session restoration |
+| Account registration and login | Employee or HR workspace selection, email verification on signup, and cookie-based sessions |
 | Attendance check-in and check-out | Server-timed actions, one record per business date, and overnight check-out |
 | Working hours calculation | Completed minutes stored in MongoDB and shown as hours and minutes |
-| Leave deduction calculation | Monthly deductions for completed or derived absences and half days |
+| Leave deduction calculation | Monthly deductions from attendance and HR-set half-day or full-day leave |
+| Work calendar | Shared work schedule with organization-wide date changes managed by HR |
 | HR dashboard | Live organization metrics, employee directory, attendance filters, and per-employee reports |
 | Employee dashboard | Time clock, monthly totals and chart, recent records, and filterable history |
 | Attendance status tracking | Recorded and date-derived statuses, late flags, and review flags for older open sessions |
 
 ## Stack and architecture
 
-React and Vite provide the browser interface and development server. React Router handles page navigation, Context restores and shares the session, and Axios calls the REST API. Tailwind CSS, Lucide React, and Recharts provide styling, icons, and charts. Express handles HTTP and Mongoose maps the two MongoDB collections. JWT, bcryptjs, Helmet, and rate limiting protect authentication. npm workspaces and concurrently coordinate both apps. ESLint, Vitest, Supertest, and aislop cover linting, tests, and code review.
+React and Vite provide the browser interface and development server. React Router handles page navigation, Context restores and shares the session, and Axios calls the REST API. Tailwind CSS, Lucide React, and Recharts provide styling, icons, and charts. Express handles HTTP, Mongoose persists data, and Nodemailer sends signup codes through SMTP. JWT, bcryptjs, Helmet, and rate limiting protect authentication. npm workspaces and concurrently coordinate both apps. ESLint, Vitest, Supertest, and aislop cover linting, tests, and code review.
 
 ```mermaid
 flowchart LR
@@ -24,6 +25,9 @@ flowchart LR
   Express --> Middleware["Origin, authentication and roles"]
   Middleware --> Controllers["Controllers"]
   Controllers --> Services["Attendance and reporting services"]
+  Controllers --> Signup["Signup verification"]
+  Signup --> SMTP["SMTP provider"]
+  Signup --> Models
   Controllers --> Models["Mongoose models"]
   Services --> Models
   Models --> Mongo[("MongoDB")]
@@ -69,16 +73,21 @@ Copy `server/.env.example` to `server/.env`, then fill in the values below. To g
 | `JWT_SECRET` | Unique secret with at least 32 bytes |
 | `APP_ORIGIN` | Browser origin. Use `http://localhost:5173` for the default Vite server |
 | `HR_NAME`, `HR_EMAIL`, `HR_PASSWORD` | Required for the HR seed. Use a fresh email and a strong password of 8 characters or more and at most 72 bytes |
+| `HR_SIGNUP_EMAILS` | Comma-separated list of work emails authorized to create HR accounts. An empty list disables HR signup. |
+| `SMTP_HOST`, `SMTP_PORT` | SMTP provider hostname and port. Defaults to 587 with required STARTTLS. Port 465 uses TLS from the start. |
+| `SMTP_USER`, `SMTP_PASSWORD` | SMTP username and provider-issued SMTP or app password |
+| `SMTP_FROM` | Provider-authorized sender address. Defaults to `SMTP_USER` if it is an email address. |
 | `TEST_MONGODB_URI` | Optional process variable for database-backed tests. Use a local or dedicated test server |
 
-Run the HR seed, then start the development servers.
+Start development. If you want to bootstrap an HR account with the configured HR seed values, run `npm run seed` first.
 
 ```sh
-npm run seed
 npm run dev
 ```
 
-Visit `http://localhost:5173`. Register an employee through the sign-in page and sign in with that account. Sign in with the configured email and password to use HR. The seed can be repeated safely. Choose a new email if the address belongs to an existing employee. An existing HR account keeps its original password.
+Visit `http://localhost:5173` and choose Employee or HR. For a new account, request a code, enter the six-digit code from your inbox, and complete your profile. AttendFlow shows your employee ID after registration. Use your work email or employee ID with your AttendFlow password to sign in. HR signup requires an email in `HR_SIGNUP_EMAILS`. An existing account can sign in through its matching workspace while SMTP is offline or unconfigured. The optional HR seed can be repeated safely and preserves the password of an existing HR account.
+
+For Atlas, set `MONGODB_URI` to the cluster connection string with the database name and authorize the application host in Atlas. Changing the URI switches the database. If you need existing local attendance and accounts in Atlas, migrate that data separately. Keep real database and SMTP credentials in `server/.env` and restart the API after updating it.
 
 Vite proxies `/api` to `http://localhost:5000`. If you change the API port, set the process variable `ATTENDFLOW_API_TARGET` to the API URL before running Vite.
 
@@ -97,14 +106,22 @@ Express serves the assets and handles React Router refreshes. API requests conti
 | --- | --- |
 | Users | Backend-generated unique `employeeId`, `name`, normalized unique `email`, bcrypt `password` hash, `role`, `department`, `designation`, `joiningDate`, timestamps. Passwords are excluded from queries by default and stripped from JSON. |
 | Attendances | `employee` (User ObjectId), `date` (business date), `checkIn`, `checkOut`, integer `workingMinutes`, recorded `status`, `isLate`, timestamps. Unique indexes enforce one record per employee/date and one open session per employee. |
+| Signup challenges | One pending verification per normalized email. The record holds a role, random challenge ID, keyed code digest, attempt count, resend time, and expiry. A TTL index removes expired challenges. |
+| Sessions | One active session per signed cookie, linked to its account. Logout removes that session and a TTL index removes expired sessions. |
+| Leave deductions | One manual deduction per employee and business date. Stores the half-day or full-day selection, the HR user who last set it, and timestamps. |
+| Workday overrides | One organization-wide setting per business date. Stores the schedule, optional reason, importance timestamp, the HR user who last set it, and timestamps. |
 
 A user can have many attendance records. Mongoose connects and creates the required indexes before Express listens. Check-in and check-out use MongoDB Date values for UTC instants.
 
-Registration always creates an `EMPLOYEE`. Login checks the bcrypt hash and sets an eight-hour signed JWT in an HttpOnly, SameSite=Lax cookie with Secure enabled in production. On reload, the app calls `GET /api/auth/me`. The API verifies the token and loads the current database user before applying role checks. Attendance queries use that user's ID. HR endpoints require the HR role. Exact Origin matching protects writes, while Helmet headers and login rate limiting cover common HTTP risks. Logout clears the cookie.
+Signup requires a single-use, role-bound email code that expires after ten minutes. An atomic delete consumes a correct code, wrong guesses are capped at five, and the API enforces a 60-second resend window. The signup code request uses the same response for existing and new accounts. Account existence is checked after email verification. HR email approval is checked before sending the code and again before creating the account. Login checks the bcrypt hash and the selected workspace, then issues an eight-hour signed JWT in an HttpOnly, SameSite=Lax cookie with Secure enabled in production. On reload, the API verifies the token and active server-side session, then loads the current user through `GET /api/auth/me`. Employee attendance is scoped to that user's ID and HR endpoints require the HR role. Exact Origin matching protects writes, while Helmet headers and rate limiting cover common HTTP risks. Logout revokes the current session and clears the cookie.
 
 ## Attendance policy
 
-Policy lives in `server/config/policy.js`. The default business timezone is Asia/Kolkata. The display shift is 09:00–17:00, Monday–Friday, with a 15-minute arrival grace period.
+Policy lives in `server/config/policy.js`. The default business timezone is Asia/Kolkata. The default workweek is Monday–Friday, with a 09:00–17:00 shift and a 15-minute arrival grace period.
+
+HR can open **Work calendar**, select a date, and save **Working day** or **Day off** for the organization. **Use default schedule** restores the weekday rule for that date. Employees can view the shared calendar in their workspace. Select a date to read its reason. Today’s reason also appears in the time clock. The time clock, attendance reports, and automatic leave calculations follow the effective schedule. A day off with no attendance record has zero automatic deduction. Schedule edits preserve recorded hours, allow open sessions to be checked out, and preserve any manual leave deductions already set by HR.
+
+HR can add a reason of up to 240 characters and select **Mark as important** when saving a working day or day off. The notification bell shows the 20 latest important calendar updates and links to their dates. Read status belongs to the signed-in account. Clearing importance or restoring the default schedule removes the date’s notification.
 
 1. Check-in uses the server's current instant, records the local business date, and marks late arrivals after 09:15:00. An existing same-day record or an open session causes a conflict.
 2. Check-out finds the open session even after midnight. A conditional update requires the same session to remain open and the new timestamp to be later than check-in. Hours are `Math.floor((checkOut - checkIn) / 60000)` completed minutes.
@@ -117,9 +134,13 @@ Policy lives in `server/config/policy.js`. The default business timezone is Asia
 | Absent | Under 240 completed minutes, or a past working day with no record | 1 |
 | In progress | An open session. Earlier dates are flagged for review | Pending |
 | Not marked | Today's working day with no record | Pending |
-| Week off | Saturday or Sunday | 0 |
+| Day off | A scheduled day off with no attendance record | 0 |
 
-The assumed monthly deduction is **absent days + half days × 0.5**. For 18 present days, 2 half days, and 2 absent days, the deduction is 3 days. A missing current workday becomes an absence at the next local midnight. Future dates and dates before joining are excluded.
+The automatic monthly deduction is **absent days + half days × 0.5**. For 18 present days, 2 half days, and 2 absent days, the deduction is 3 days. A missing current workday becomes an absence at the next local midnight. Future dates and dates before joining are excluded.
+
+HR can open **Attendance records**, find an employee and date, and choose **Set** in the Leave deduction column. A half day deducts 0.5 days and a full day deducts 1 day. The HR value replaces the automatic value for that date while preserving hours and attendance status. **Use automatic deduction** removes the override. HR can set deductions on any date from the employee's joining date through today, including weekends. Both roles see the effective monthly total, and attendance history labels each manual deduction **Set by HR**.
+
+Choose **Set for all employees** on **Attendance records** to apply one half-day or full-day deduction for a single date. The batch applies to employees who had joined by that date, regardless of table filters. It replaces existing deductions on that date and shows the number of eligible employees. Retrying the same date and amount updates the same records without creating duplicates.
 
 ## API
 
@@ -127,10 +148,14 @@ Success responses use `{ data: ... }`, errors use `{ message: ... }`, and logout
 
 | Method | Endpoint | Access and filters |
 | --- | --- | --- |
-| POST | `/api/auth/register` | Public |
-| POST | `/api/auth/login` | Public |
-| POST | `/api/auth/logout` | Clears the session cookie |
+| POST | `/api/auth/register/code` | Requests an email code for the selected role. HR email must be approved. |
+| POST | `/api/auth/register` | Creates an account using a valid challenge ID and email code |
+| POST | `/api/auth/login` | Checks the work email or employee ID, password, and selected workspace |
+| POST | `/api/auth/logout` | Revokes the current session and clears its cookie |
 | GET | `/api/auth/me` | Signed in |
+| GET | `/api/work-calendar` | Signed in, optional `month` |
+| GET | `/api/notifications` | Signed in, returns important calendar updates with their read status |
+| PUT | `/api/notifications/read` | Signed in, marks updates published through the supplied `through` timestamp in epoch milliseconds as read |
 | POST | `/api/attendance/check-in` | Employee |
 | POST | `/api/attendance/check-out` | Employee |
 | GET | `/api/attendance/today` | Employee |
@@ -140,6 +165,11 @@ Success responses use `{ data: ... }`, errors use `{ message: ... }`, and logout
 | GET | `/api/hr/employees` | HR, optional `employee`, `search` |
 | GET | `/api/hr/attendance` | HR, optional `month`, `employee`, `status`, `search` |
 | GET | `/api/hr/reports` | HR, optional `month`, `employee`, `search` |
+| PUT | `/api/hr/work-calendar/:date` | HR, sets `workingDay` for one date and accepts optional `reason` and `important` fields |
+| DELETE | `/api/hr/work-calendar/:date` | HR, restores the default schedule for the date |
+| PUT | `/api/hr/leave-deductions/bulk` | HR, applies `HALF_DAY` or `FULL_DAY` to all eligible employees for one `date` |
+| PUT | `/api/hr/leave-deductions/:employee/:date` | HR, sets `type` to `HALF_DAY` or `FULL_DAY`, returns 204 |
+| DELETE | `/api/hr/leave-deductions/:employee/:date` | HR, restores the automatic deduction for the date, returns 204 |
 | GET | `/api/health` | Public database connection status |
 
 Months use `YYYY-MM` and default to the current business month. Employee filters use the MongoDB ObjectId. Statuses use their uppercase API names, such as `HALF_DAY`.
@@ -153,28 +183,28 @@ npm run build
 npm run scan
 ```
 
-`npm test` runs unit and HTTP boundary tests. Set `TEST_MONGODB_URI` in the process environment to run the additional Supertest integration suite. Each integration run uses a fresh database named `attendflow_test_<uuid>` and removes that database during cleanup. Use an account with permission to create and drop databases on a dedicated test instance. The application URI is never used as a test fallback.
+`npm test` runs unit and HTTP boundary tests. Set `TEST_MONGODB_URI` in the process environment to run the additional Supertest integration suite. Each integration run uses a fresh database named `attendflow_test_<uuid>` and removes that database during cleanup. Use an account with permission to create and drop databases on a dedicated test instance. The application URI is never used as a test fallback. OTP tests use a test-only mailer so they can verify code behavior without sending real email.
 
 The scan script runs the exact local CLI dependency. Set the process variable `AISLOP_NO_TELEMETRY=1` to run with telemetry disabled. [aislop documentation](https://github.com/scanaislop/aislop#installation)
 
 ## Assumptions and limitations
 
-- Check-in is available on scheduled weekdays. The system allows check-out on a subsequent day and attributes all elapsed minutes to the check-in date.
+- Check-in is available on scheduled working days. The system allows check-out on a subsequent day and attributes all elapsed minutes to the check-in date.
 - A session measures elapsed time. Break tracking, holidays, variable schedules, and special leave calendars would require additional policy.
 - An open older session is flagged for manual review. The employee closes it by checking out.
 - HR reads a filtered month into memory and tables paginate in the browser. This suits the assessment's data size. Large deployments would benefit from server-side pagination and aggregated reports.
-- Login rate limits are kept in process memory. A copied JWT remains valid until expiry. A production deployment could add shared throttling and session revocation.
+- Login rate limits are kept in process memory. Multiple server instances can use a shared rate-limit store.
 
 ## Interview explanation
 
 1. **Why MERN?** One language across the UI and API keeps the project straightforward, and Mongoose adds structure to MongoDB documents.
 2. **How is it organized?** Routes define resource paths. Middleware guards them. Controllers manage HTTP, services calculate attendance, and models enforce persistence rules.
 3. **How does React talk to Express?** Axios sends relative `/api` requests. Vite forwards them locally and Express serves both the API and built UI in production.
-4. **How does JWT authentication work?** A successful password check issues a signed token in an HttpOnly cookie. The guard verifies expiration, issuer, and audience and reads the user from MongoDB.
+4. **How does JWT authentication work?** A successful password check issues a signed token in an HttpOnly cookie. The guard verifies expiration, issuer, and audience and checks the active session and user in MongoDB.
 5. **How do roles differ?** Employee endpoints scope queries to the authenticated employee. HR can view records for all employees. Each API independently checks the role.
 6. **How does Mongoose connect?** Startup loads the configured URI, connects, and creates indexes before reporting readiness.
 7. **Why use a compound unique index?** MongoDB rejects a second record for the same employee/date pair, even if both requests arrive together.
 8. **How are hours calculated?** Subtract UTC timestamps, divide by 60,000, and floor. React only formats the result and shows provisional elapsed time.
-9. **How are absences and leave calculated?** Reports fill missing past workdays after joining and sum one day per absence and half a day per half day.
+9. **How are absences and leave calculated?** Reports fill missing past workdays after joining and sum the deduction for each date. An HR-set value takes precedence over that date's automatic deduction.
 10. **How are duplicate requests handled?** A partial unique index allows only one open session across dates. Check-out uses an atomic update that matches only an open session. Conflicts return HTTP 409.
-11. **What could production add?** Add shared rate limiting across instances, server-side report pagination, and operations support for monitored backups and session revocation as deployment needs grow.
+11. **What could production add?** Add shared rate limiting across instances, server-side report pagination, and operations support for monitored backups as deployment needs grow.

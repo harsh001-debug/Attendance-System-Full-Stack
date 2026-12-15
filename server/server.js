@@ -2,8 +2,15 @@ import { createApp } from './app.js';
 import { connectDatabase } from './config/database.js';
 import { loadConfig } from './config/env.js';
 
+let config;
 try {
-  const config = loadConfig();
+  config = loadConfig();
+} catch (error) {
+  console.error('Invalid server configuration:', error.message);
+  process.exit(1);
+}
+
+try {
   await connectDatabase(config.mongoUri);
   const app = createApp(config, { serveClient: config.production || process.argv.includes('--serve-client') });
   app.listen(config.port, () => console.log('AttendFlow listening on port ' + config.port))
@@ -12,6 +19,6 @@ try {
       process.exit(1);
     });
 } catch (error) {
-  console.error('Startup failed:', error.name === 'Error' ? error.message : error.name);
+  console.error('Startup failed:', error.name);
   process.exit(1);
 }

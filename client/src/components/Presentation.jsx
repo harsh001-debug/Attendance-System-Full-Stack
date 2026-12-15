@@ -6,15 +6,14 @@ import { useAuth } from '../context/authContext.js';
 
 export function PageHeading({ title, description, aside }) {
   return <div className="page-heading">
-    <div><h1>{title}</h1><p>{description}</p></div>
+    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
     {aside && <div className="heading-aside">{aside}</div>}
   </div>;
 }
 
-export function Metric({ label, value, icon: Icon, tone = 'teal' }) {
+export function Metric({ label, value }) {
   return <div className="metric panel">
-    <span className={'metric-icon tone-' + tone}><Icon size={19} /></span>
-    <div><p>{label}</p><strong>{value}</strong></div>
+    <p>{label}</p><strong>{value}</strong>
   </div>;
 }
 
@@ -55,7 +54,7 @@ export function EmployeeCell({ employee }) {
   return <div className="table-employee"><strong>{employee.name}</strong><small>{employee.employeeId}</small></div>;
 }
 
-export function AttendanceTable({ rows, showEmployee = false, pageSize }) {
+export function AttendanceTable({ rows, showEmployee = false, pageSize, onEditDeduction }) {
   const { timezone } = useAuth();
   const columns = [
     ['Date', (row) => formatDate(row.date)],
@@ -64,7 +63,13 @@ export function AttendanceTable({ rows, showEmployee = false, pageSize }) {
     ['Worked', (row) => row.checkOut ? duration(row.workingMinutes) : '—'],
     ['Status', (row) => <><StatusBadge status={row.status} />
       {row.needsReview && <small className="late-tag">Review</small>}</>],
-    ['Leave', (row) => row.leaveDeduction === null ? '—' : row.leaveDeduction + ' d'],
+    ['Leave deduction', (row) => <div className="deduction-cell">
+      <span>{row.leaveDeduction === null ? '—' : row.leaveDeduction + ' d'}
+        {row.manualLeaveType && <small>Set by HR</small>}</span>
+      {onEditDeduction && <button className="text-link" type="button"
+        aria-label={'Edit leave deduction for ' + row.employee.name + ' on ' + formatDate(row.date)}
+        onClick={() => onEditDeduction(row)}>{row.manualLeaveType ? 'Edit' : 'Set'}</button>}
+    </div>],
   ];
   if (showEmployee) columns.unshift(['Employee', (row) => <EmployeeCell employee={row.employee} />]);
 

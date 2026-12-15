@@ -14,8 +14,8 @@ export function businessDate(instant) {
   return [year, month, day].join('-');
 }
 
-export function isWorkday(date) {
-  return policy.workdays.includes(new Date(date + 'T00:00:00Z').getUTCDay());
+export function isWorkday(date, override) {
+  return override ?? policy.workdays.includes(new Date(date + 'T00:00:00Z').getUTCDay());
 }
 
 export function lateArrival(instant) {
@@ -37,9 +37,11 @@ export function completedStatus(minutes) {
   return 'ABSENT';
 }
 
-export function reportRow(date, today, joiningDate, record) {
+export function reportRow(date, today, joiningDate, record, deduction, workingDay = isWorkday(date)) {
   if (date > today || date < joiningDate) return null;
-  const status = record?.status ?? missingStatus(date, today);
+  const status = record?.status ?? missingStatus(date, today, workingDay);
+  const automaticLeaveDeduction = policy.deductions[status] ?? null;
+  const manualLeaveType = deduction?.type ?? null;
   return {
     date, status,
     checkIn: record?.checkIn ?? null,
@@ -47,18 +49,19 @@ export function reportRow(date, today, joiningDate, record) {
     workingMinutes: record?.workingMinutes ?? 0,
     isLate: record?.isLate ?? false,
     needsReview: status === 'IN_PROGRESS' && date < today,
-    leaveDeduction: policy.deductions[status] ?? null,
+    automaticLeaveDeduction,
+    manualLeaveType,
+    leaveDeduction: manualLeaveType ? policy.manualDeductions[manualLeaveType] : automaticLeaveDeduction,
   };
 }
 
-function missingStatus(date, today) {
-  if (!isWorkday(date)) return 'WEEK_OFF';
+function missingStatus(date, today, workingDay) {
+  if (!workingDay) return 'WEEK_OFF';
   return date === today ? 'NOT_MARKED' : 'ABSENT';
 }
 
-export function calculateLeaveDeduction(counts) {
-  return Object.entries(policy.deductions).reduce((total, [status, deduction]) =>
-    total + (counts[status] ?? 0) * deduction, 0);
+export function calculateLeaveDeduction(rows) {
+  return rows.reduce((total, row) => total + (row.leaveDeduction ?? 0), 0);
 }
 
 export function summarize(rows) {
@@ -71,5 +74,5 @@ export function summarize(rows) {
     if (row.checkOut) totalWorkingMinutes += row.workingMinutes;
     if (row.needsReview) reviewCount++;
   }
-  return { counts, totalWorkingMinutes, reviewCount, leaveDeduction: calculateLeaveDeduction(counts) };
+  return { counts, totalWorkingMinutes, reviewCount, leaveDeduction: calculateLeaveDeduction(rows) };
 }

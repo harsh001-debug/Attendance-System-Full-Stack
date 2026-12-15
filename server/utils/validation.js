@@ -9,23 +9,63 @@ function requiredText(value, label, max, min = 1) {
   return value.trim();
 }
 
-export function credentials(body, minimum = 1) {
-  const email = requiredText(body?.email, 'Email', 254).toLowerCase();
-  const password = body?.password;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
+export function isEmail(value) {
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(value);
+}
+
+export function emailAddress(value) {
+  const email = requiredText(value, 'Email', 254).toLowerCase();
+  if (!isEmail(email)) throw new HttpError(400, 'Enter a valid email address.');
+  return email;
+}
+
+export function accountRole(value) {
+  if (value !== 'EMPLOYEE' && value !== 'HR') throw new HttpError(400, 'Choose Employee or HR.');
+  return value;
+}
+
+export function signupProof(body) {
+  const { challengeId, code } = body ?? {};
+  if (typeof challengeId !== 'string' || !/^[a-f0-9-]{36}$/.test(challengeId) ||
+      typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+    throw new HttpError(400, 'Enter the six-digit code from your email.');
+  }
+  return { challengeId, code };
+}
+
+function validPassword(password, minimum) {
   if (typeof password !== 'string' || password.length < minimum || Buffer.byteLength(password) > 72) {
     throw new HttpError(400, 'Password must contain at least ' + minimum + ' characters and at most 72 bytes.');
   }
-  return { email, password };
+  return password;
+}
+
+export function loginCredentials(body) {
+  const identifier = body?.identifier === undefined
+    ? emailAddress(body?.email)
+    : requiredText(body.identifier, 'Work email or employee ID', 254);
+  const account = /^AF-[a-f0-9]{10}$/i.test(identifier)
+    ? { employeeId: identifier.toUpperCase() }
+    : { email: emailAddress(identifier) };
+  return { account, password: validPassword(body?.password, 1) };
 }
 
 export function registration(body) {
   return {
-    ...credentials(body, 8),
+    email: emailAddress(body?.email),
+    password: validPassword(body?.password, 8),
     name: requiredText(body?.name, 'Full name', 100, 2),
     department: requiredText(body?.department, 'Department', 80),
     designation: requiredText(body?.designation, 'Designation', 80),
   };
+}
+
+export function validateBusinessDate(date) {
+  if (typeof date === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(date)) {
+    const day = new Date(date + 'T00:00:00Z');
+    if (!Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === date) return;
+  }
+  throw new HttpError(400, 'Enter a valid business date in YYYY-MM-DD format.');
 }
 
 export function filters(query, now, allowed = []) {

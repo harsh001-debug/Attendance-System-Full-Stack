@@ -2,33 +2,56 @@ import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { connectDatabase } from '../config/database.js';
 import User from '../models/User.js';
+import SignupChallenge from '../models/SignupChallenge.js';
+import LeaveDeduction from '../models/LeaveDeduction.js';
 
 const uri = process.env.TEST_MONGODB_URI;
 const dbName = 'attendflow_test_' + randomUUID().replaceAll('-', '');
 const origin = 'http://localhost:5173';
-const config = { origin, jwtSecret: 'test-secret-for-integration-tests-only', production: false };
+const config = {
+  origin, jwtSecret: 'test-secret-for-integration-tests-only', production: false,
+  hrSignupEmails: ['approved-hr@example.org'],
+};
 const dateAt = (time) => new Date('2090-12-' + time);
 let now = dateAt('04T03:30:00Z');
-const app = createApp(config, { clock: () => new Date(now) });
+const inbox = new Map();
+const accountKeys = ['_id', 'department', 'designation', 'email', 'employeeId', 'joiningDate', 'name', 'role'];
+let app;
 const post = (agent, path, body = {}) => agent.post('/api/' + path).set('Origin', origin).send(body);
 const profile = (suffix) => ({
   name: 'Test Employee ' + suffix, email: suffix + '@example.org', password: 'a-long-test-password',
   department: 'Engineering', designation: 'Developer',
 });
 
+async function requestCode(client, email, role = 'EMPLOYEE') {
+  const { body } = await post(client, 'auth/register/code', { email, role }).expect(202);
+  expect(body.data).not.toHaveProperty('code');
+  return { challengeId: body.data.challengeId, code: inbox.get(email.trim().toLowerCase()) };
+}
+
 async function employee(suffix) {
   const client = request.agent(app);
   const fields = profile(suffix);
-  const registration = await post(client, 'auth/register', fields).expect(201);
+  const proof = await requestCode(client, fields.email);
+  const registration = await post(client, 'auth/register', { ...fields, ...proof }).expect(201);
   await post(client, 'auth/login', fields).expect(200);
   return { client, user: registration.body.data.user };
 }
 
 describe.skipIf(!uri)('API with isolated MongoDB', () => {
+  beforeEach(() => {
+    now = dateAt('04T03:30:00Z');
+    inbox.clear();
+    app = createApp(config, {
+      clock: () => new Date(now),
+      sendCode: async ({ email, code }) => inbox.set(email, code),
+    });
+  });
+
   beforeAll(async () => {
     await connectDatabase(uri, { dbName });
     const password = await bcrypt.hash('test-only-hr-password', 12);
@@ -45,19 +68,79 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
     await mongoose.disconnect();
   });
 
-  it('registers a normalized employee and ignores attempted role assignment', async () => {
+  it('registers and signs in an employee after email verification', async () => {
     const agent = request.agent(app);
-    const input = { ...profile('registered'), email: ' REGISTERED@Example.Org ', role: 'HR' };
-    const { body } = await post(agent, 'auth/register', input).expect(201);
+    const input = { ...profile('registered'), email: ' REGISTERED@Example.Org ', role: 'EMPLOYEE' };
+    await post(agent, 'auth/register', input).expect(400);
+    const proof = await requestCode(agent, input.email);
+    const stored = await SignupChallenge.findById('registered@example.org').lean();
+    expect(stored.digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(stored).not.toHaveProperty('code');
+    const { body } = await post(agent, 'auth/register', { ...input, ...proof }).expect(201);
     expect(body.data.user).toMatchObject({ email: 'registered@example.org', role: 'EMPLOYEE' });
-    expect(body.data.user).not.toHaveProperty('password');
-    await post(agent, 'auth/register', input).expect(409);
+    expect(Object.keys(body.data.user).sort()).toEqual(accountKeys);
+    const { employeeId } = body.data.user;
+    expect(employeeId).toMatch(/^AF-[A-F0-9]{10}$/);
+    await post(agent, 'auth/register', { ...input, ...proof }).expect(400);
+    const duplicate = await requestCode(agent, input.email);
+    await post(agent, 'auth/register/code', input).expect(429);
+    await post(agent, 'auth/register', { ...input, ...duplicate }).expect(409);
+    const idLogin = { identifier: ' ' + employeeId.toLowerCase() + ' ', password: input.password };
+    await post(agent, 'auth/login', { ...idLogin, role: 'HR' }).expect(403);
+    await post(agent, 'auth/login', { ...idLogin, password: 'wrong' }).expect(401);
     const session = await post(agent, 'auth/login', input).expect(200);
     expect(session.headers['set-cookie'][0]).toContain('HttpOnly');
     expect(session.headers['set-cookie'][0]).toContain('SameSite=Lax');
     await agent.get('/api/auth/me').expect(200);
+    const endedSession = session.headers['set-cookie'][0].split(';')[0];
     await post(agent, 'auth/logout').expect(204);
     await agent.get('/api/auth/me').expect(401);
+    await request(app).get('/api/auth/me').set('Cookie', endedSession).expect(401);
+    const byId = await post(agent, 'auth/login', { ...idLogin, role: 'EMPLOYEE' }).expect(200);
+    expect(byId.body.data.user.employeeId).toBe(employeeId);
+    expect(byId.body.data.user).not.toHaveProperty('password');
+  });
+
+  it('requires an approved email and a role-bound code for HR signup', async () => {
+    const agent = request.agent(app);
+    const denied = { ...profile('unapproved-hr'), role: 'HR' };
+    const declined = await requestCode(agent, denied.email, denied.role);
+    expect(inbox.has(denied.email)).toBe(false);
+    await post(agent, 'auth/register/code', denied).expect(429);
+    await post(agent, 'auth/register', { ...denied, ...declined, code: '123456' }).expect(400);
+    const eligible = await requestCode(agent, denied.email);
+    expect(eligible.code).toBeDefined();
+
+    const approved = { ...profile('approved-hr'), role: 'HR' };
+    const proof = await requestCode(agent, approved.email, approved.role);
+    await post(agent, 'auth/register', { ...approved, ...proof, role: 'EMPLOYEE' }).expect(400);
+    const { body } = await post(agent, 'auth/register', { ...approved, ...proof }).expect(201);
+    expect(body.data.user.role).toBe('HR');
+    await post(agent, 'auth/login', approved).expect(200);
+    await agent.get('/api/hr/dashboard').expect(200);
+  });
+
+  it('limits retries, rejects expired codes, and replaces a previous code on resend', async () => {
+    const agent = request(app);
+    const fields = profile('otp-retries');
+    const proof = await requestCode(agent, fields.email);
+    await post(agent, 'auth/register/code', fields).expect(429);
+    const wrong = proof.code === '000000' ? '000001' : '000000';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await post(agent, 'auth/register', { ...fields, ...proof, code: wrong }).expect(400);
+    }
+    await post(agent, 'auth/register', { ...fields, ...proof }).expect(400);
+
+    const start = now;
+    try {
+      now = new Date(start.getTime() + 60_000);
+      const next = await requestCode(agent, fields.email);
+      await post(agent, 'auth/register', { ...fields, ...proof }).expect(400);
+      now = new Date(now.getTime() + 10 * 60_000);
+      await post(agent, 'auth/register', { ...fields, ...next }).expect(400);
+    } finally {
+      now = start;
+    }
   });
 
   it('rejects invalid login credentials', async () => {
@@ -73,9 +156,78 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
     await post(hr, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
     const result = await hr.get('/api/hr/employees').query({ employee: user._id }).expect(200);
     expect(result.body.data.employees).toHaveLength(1);
-    expect(result.body.data.employees[0]).not.toHaveProperty('password');
+    expect(Object.keys(result.body.data.employees[0]).sort()).toEqual(accountKeys);
+    const report = await hr.get('/api/hr/reports').query({ employee: user._id, month: '2090-12' }).expect(200);
+    expect(Object.keys(report.body.data.reports[0].employee).sort()).toEqual(['_id', 'employeeId', 'name']);
+    const records = await hr.get('/api/hr/attendance').query({ employee: user._id, month: '2090-12' }).expect(200);
+    expect(Object.keys(records.body.data.records[0].employee).sort()).toEqual(['_id', 'employeeId', 'name']);
+    for (const path of ['/api/hr/work-calendar/2090-12-04', '/api/hr/leave-deductions/bulk', '/api/hr/leave-deductions/' + user._id + '/2090-12-04']) {
+      await client.put(path).set('Origin', origin).send({}).expect(403);
+    }
     await hr.get('/api/attendance/today').expect(403);
   });
+
+
+  it('validates account form fields before consuming a valid verification code', async () => {
+    const client = request(app);
+    const fields = profile('validation');
+    const proof = await requestCode(client, fields.email);
+    const invalid = [
+      { email: 'bad-email' }, { name: ' ' }, { name: 'A'.repeat(101) }, { department: null },
+      { designation: 'A'.repeat(81) }, { password: 'short' }, { password: 'é'.repeat(37) },
+      { code: '12345' }, { code: 123456 }, { challengeId: 'invalid' }, { role: 'OTHER' },
+    ];
+    for (const values of invalid) {
+      const result = await post(client, 'auth/register', { ...fields, ...proof, ...values }).expect(400);
+      expect(Object.keys(result.body)).toEqual(['message']);
+    }
+    await post(client, 'auth/register', { ...fields, ...proof, password: 'é'.repeat(36) }).expect(201);
+    await post(client, 'auth/login', { identifier: fields.email, password: 'é'.repeat(36) }).expect(200);
+  });
+
+  it('uses secure production cookies and returns only allowed profile data', async () => {
+    const webOrigin = 'https://attendflow.example.org';
+    const production = request(createApp({ ...config, production: true, origin: webOrigin }));
+    const response = await production.post('/api/auth/login').set('Origin', webOrigin)
+      .send({ email: 'hr@example.org', password: 'test-only-hr-password', role: 'HR' }).expect(200);
+    const cookie = response.headers['set-cookie'][0];
+    expect(cookie).toContain('; HttpOnly');
+    expect(cookie).toContain('; Secure');
+    expect(cookie).toContain('; SameSite=Lax');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(Object.keys(response.body.data).sort()).toEqual(['timezone', 'user']);
+    expect(Object.keys(response.body.data.user).sort()).toEqual(accountKeys);
+  });
+
+  it('validates HR filters and form inputs before applying changes', async () => {
+    const { client, user } = await employee('workspace-forms');
+    const hr = request.agent(app);
+    await post(hr, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
+    for (const query of [
+      { month: '2090-00' }, { month: ['2090-01', '2090-02'] }, { status: 'UNKNOWN' },
+      { employee: 'invalid' }, { search: 'X'.repeat(81) }, { extra: 'unsupported' },
+    ]) {
+      await hr.get('/api/hr/attendance').query(query).expect(400);
+    }
+    await client.get('/api/attendance/history').query({ status: ['PRESENT', 'ABSENT'] }).expect(400);
+    await client.get('/api/work-calendar').query({ month: '2091-02' }).expect(200)
+      .expect(({ body }) => expect(body.data.days).toHaveLength(28));
+    await hr.get('/api/work-calendar').query({ month: '2092-02' }).expect(200)
+      .expect(({ body }) => expect(body.data.days).toHaveLength(29));
+    const calendarPath = '/api/hr/work-calendar/2092-02-29';
+    await hr.put(calendarPath).set('Origin', origin).send({ workingDay: false, reason: 'A'.repeat(240) }).expect(200);
+    await hr.delete(calendarPath).set('Origin', origin).expect(200);
+    const directory = await hr.get('/api/hr/employees').query({ search: ' workspace-forms@example.org ' }).expect(200);
+    expect(directory.body.data.employees.map(({ _id }) => _id)).toEqual([user._id]);
+    const path = '/api/hr/leave-deductions/';
+    await hr.put(path + '000000000000000000000000/2090-12-04').set('Origin', origin).send({ type: 'FULL_DAY' }).expect(404);
+    await hr.put(path + user._id + '/2090-12-04').set('Origin', origin).send({ type: null }).expect(400);
+    await hr.put(path + 'bulk').set('Origin', origin).send({ date: '2090-12-04' }).expect(400);
+    await client.put('/api/notifications/read').set('Origin', origin).send({ through: String(now.getTime()) }).expect(400);
+    await client.put('/api/notifications/read').set('Origin', origin).send({ through: -1 }).expect(400);
+    now = dateAt('01T03:30:00Z');
+    await post(client, 'attendance/check-in').expect(409, { message: 'Check-in is available from your joining date.' });
+  }, 15000);
 
   it('prevents duplicate check-ins and check-outs using concurrent requests', async () => {
     const { client } = await employee('concurrency');
@@ -113,9 +265,9 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
     const own = await second.client.get(path).query({ month: '2090-12' }).expect(200);
     expect(own.body.data.records.every((row) => row.checkIn === null)).toBe(true);
     await second.client.get(path).query({ employee: first.user._id }).expect(400);
-  });
+  }, 15000);
 
-  it('derives monthly deductions for HR and keeps today unmarked if there is no session', async () => {
+  it('calculates automatic and HR-set leave deductions consistently across both roles', async () => {
     now = dateAt('04T03:00:00Z');
     const { client, user } = await employee('deductions');
     now = dateAt('06T13:00:00Z');
@@ -123,11 +275,209 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
     expect(today.body.data.today).toMatchObject({ status: 'NOT_MARKED', leaveDeduction: null });
     const hr = request.agent(app);
     await post(hr, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
-    const [{ body: own }, { body: org }] = await Promise.all([
-      client.get('/api/attendance/summary').query({ month: '2090-12' }).expect(200),
-      hr.get('/api/hr/reports').query({ month: '2090-12', employee: user._id }).expect(200),
+    const base = '/api/hr/leave-deductions/' + user._id + '/';
+    const put = (agent, date, type) => agent.put(base + date).set('Origin', origin).send({ type });
+    const remove = (agent, date) => agent.delete(base + date).set('Origin', origin);
+    async function expectTotals(total) {
+      const [{ body: own }, { body: org }] = await Promise.all([
+        client.get('/api/attendance/summary').query({ month: '2090-12' }).expect(200),
+        hr.get('/api/hr/reports').query({ month: '2090-12', employee: user._id }).expect(200),
+      ]);
+      expect(own.data.summary.leaveDeduction).toBe(total);
+      expect(org.data.reports[0]).toMatchObject(own.data.summary);
+    }
+
+    await expectTotals(2);
+    await put(client, '2090-12-04', 'HALF_DAY').expect(403);
+    await remove(client, '2090-12-04').expect(403);
+    await put(hr, '2090-12-04', 'INVALID').expect(400);
+    await put(hr, '2090-02-30', 'HALF_DAY').expect(400);
+    await put(hr, '2090-12-03', 'HALF_DAY').expect(400);
+    await put(hr, '2090-12-07', 'HALF_DAY').expect(400);
+    await put(hr, '2090-12-04', 'HALF_DAY').expect(204);
+    await expectTotals(1.5);
+
+    const history = await client.get('/api/attendance/history').query({ month: '2090-12' }).expect(200);
+    expect(history.body.data.records).toContainEqual(expect.objectContaining({
+      date: '2090-12-04', status: 'ABSENT', leaveDeduction: 0.5, manualLeaveType: 'HALF_DAY',
+    }));
+
+    await put(hr, '2090-12-04', 'FULL_DAY').expect(204);
+    await put(hr, '2090-12-06', 'FULL_DAY').expect(204);
+    await expectTotals(3);
+    const updatedToday = await client.get('/api/attendance/today').expect(200);
+    expect(updatedToday.body.data.today).toMatchObject({ status: 'NOT_MARKED', manualLeaveType: 'FULL_DAY', leaveDeduction: 1 });
+    await remove(hr, '2090-12-04').expect(204);
+    await remove(hr, '2090-12-06').expect(204);
+    await expectTotals(2);
+  }, 15000);
+
+  it('applies one deduction per eligible employee when HR submits a bulk update on a weekend', async () => {
+    now = dateAt('08T18:30:00Z');
+    const fields = profile('bulk-employee');
+    const password = await bcrypt.hash(fields.password, 12);
+    const [first, second, later] = await User.create([
+      { ...fields, password, joiningDate: dateAt('04T03:30:00Z') },
+      { ...profile('bulk-second'), password, joiningDate: dateAt('08T18:30:00Z') },
+      { ...profile('bulk-later'), password, joiningDate: dateAt('09T18:30:00Z') },
     ]);
-    expect(own.data.summary.leaveDeduction).toBe(2);
-    expect(org.data.reports[0]).toMatchObject(own.data.summary);
-  });
+    const org = request.agent(app);
+    const own = request.agent(app);
+    await post(org, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
+    await post(own, 'auth/login', fields).expect(200);
+    const day = '2090-12-09';
+    const bulk = (agent, date, type = 'HALF_DAY') => agent.put('/api/hr/leave-deductions/bulk')
+      .set('Origin', origin).send({ date, type });
+
+    await bulk(own, day).expect(403);
+    await bulk(org, '2090-02-30').expect(400);
+    await bulk(org, '2090-12-10').expect(400);
+    await bulk(org, day, 'INVALID').expect(400);
+    const empty = await bulk(org, '2090-12-01').expect(200);
+    expect(empty.body.data.employeeCount).toBe(0);
+
+    await org.put('/api/hr/leave-deductions/' + first._id + '/' + day)
+      .set('Origin', origin).send({ type: 'FULL_DAY' }).expect(204);
+    const eligible = await User.find({ role: 'EMPLOYEE', joiningDate: { $lt: dateAt('09T18:30:00Z') } })
+      .select('_id').lean();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await bulk(org, day).expect(200);
+      expect(response.body.data).toEqual({ date: day, employeeCount: eligible.length });
+    }
+
+    const deductions = await LeaveDeduction.find({ date: day }).lean();
+    expect(deductions.map((deduction) => String(deduction.employee)).sort())
+      .toEqual(eligible.map((person) => String(person._id)).sort());
+    expect(deductions.every(({ type }) => type === 'HALF_DAY')).toBe(true);
+    expect(deductions.some(({ employee }) => employee.equals(second._id))).toBe(true);
+    expect(deductions.some(({ employee }) => employee.equals(later._id))).toBe(false);
+
+    const history = await own.get('/api/attendance/history').query({ month: '2090-12' }).expect(200);
+    expect(history.body.data.records).toContainEqual(expect.objectContaining({
+      date: day, status: 'WEEK_OFF', automaticLeaveDeduction: 0, leaveDeduction: 0.5, manualLeaveType: 'HALF_DAY',
+    }));
+    const hrHistory = await org.get('/api/hr/attendance')
+      .query({ month: '2090-12', employee: String(first._id), status: 'WEEK_OFF' }).expect(200);
+    expect(hrHistory.body.data.records).toContainEqual(expect.objectContaining({ date: day, leaveDeduction: 0.5 }));
+
+    const today = await own.get('/api/attendance/today').expect(200);
+    expect(today.body.data).toMatchObject({ date: day, canCheckIn: false, today: { status: 'WEEK_OFF', leaveDeduction: 0.5 } });
+    await org.delete('/api/hr/leave-deductions/' + first._id + '/' + day).set('Origin', origin).expect(204);
+    const restored = await own.get('/api/attendance/today').expect(200);
+    expect(restored.body.data.today).toMatchObject({ status: 'WEEK_OFF', leaveDeduction: 0, manualLeaveType: null });
+  }, 15000);
+
+  it('uses the shared work calendar for check-in, reporting, and checkout after a schedule change', async () => {
+    now = dateAt('07T03:30:00Z');
+    const { client, user } = await employee('work-calendar');
+    const hr = request.agent(app);
+    await post(hr, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
+    const weekday = '2090-12-07';
+    const saturday = '2090-12-09';
+    const month = '2090-12';
+    const calendar = '/api/work-calendar';
+    const change = (agent, date, workingDay) => agent.put('/api/hr/work-calendar/' + date).set('Origin', origin).send({ workingDay });
+    const restore = (date) => hr.delete('/api/hr/work-calendar/' + date).set('Origin', origin);
+    const today = () => client.get('/api/attendance/today').expect(200);
+    const summary = () => client.get('/api/attendance/summary').query({ month }).expect(200);
+
+    await request(app).get(calendar).expect(401);
+    await client.get(calendar).query({ month: '2090-13' }).expect(400);
+    await change(client, weekday, false).expect(403);
+    await change(hr, '2090-02-30', false).expect(400);
+    await change(hr, weekday, 'false').expect(400);
+
+    const before = await today();
+    expect(before.body.data).toMatchObject({ workingDay: true, canCheckIn: true, today: { status: 'NOT_MARKED' } });
+    await change(hr, weekday, false).expect(200);
+    await change(hr, saturday, true).expect(200);
+    const plan = await client.get(calendar).query({ month }).expect(200);
+    expect(plan.body.data).toMatchObject({ month, today: weekday });
+    expect(plan.body.data.days).toEqual(expect.arrayContaining([
+      { date: weekday, workingDay: false, customized: true, reason: '', important: false },
+      { date: saturday, workingDay: true, customized: true, reason: '', important: false },
+      { date: '2090-12-10', workingDay: false, customized: false, reason: '', important: false },
+    ]));
+
+    const dayOff = await today();
+    expect(dayOff.body.data).toMatchObject({ workingDay: false, canCheckIn: false, today: { status: 'WEEK_OFF', leaveDeduction: 0 } });
+    await post(client, 'attendance/check-in').expect(409);
+    const dashboard = await hr.get('/api/hr/dashboard').expect(200);
+    expect(dashboard.body.data).toMatchObject({ date: weekday, workingDay: false });
+    expect(dashboard.body.data.counts.WEEK_OFF).toBeGreaterThan(0);
+
+    now = dateAt('09T03:30:00Z');
+    const workday = await today();
+    expect(workday.body.data).toMatchObject({ workingDay: true, canCheckIn: true, today: { status: 'NOT_MARKED' } });
+    const employeeReport = await summary();
+    expect(employeeReport.body.data.summary.leaveDeduction).toBe(1);
+    const hrReport = await hr.get('/api/hr/reports').query({ month, employee: user._id }).expect(200);
+    expect(hrReport.body.data.reports[0]).toMatchObject(employeeReport.body.data.summary);
+
+    await post(client, 'attendance/check-in').expect(201);
+    await change(hr, saturday, false).expect(200);
+    const open = await today();
+    expect(open.body.data).toMatchObject({ workingDay: false, canCheckIn: false, canCheckOut: true, today: { status: 'IN_PROGRESS' } });
+    now = dateAt('09T11:30:00Z');
+    const completed = await post(client, 'attendance/check-out').expect(200);
+    expect(completed.body.data.today).toMatchObject({ date: saturday, status: 'PRESENT', workingMinutes: 480 });
+
+    const reset = await restore(weekday).expect(200);
+    expect(reset.body.data.day).toEqual({ date: weekday, workingDay: true, customized: false, reason: '', important: false });
+    await restore(saturday).expect(200);
+    const recalculated = await summary();
+    expect(recalculated.body.data.summary).toMatchObject({ counts: { PRESENT: 1, ABSENT: 2 }, leaveDeduction: 2 });
+  }, 15000);
+
+  it('shares calendar reasons and tracks important notifications separately for each account', async () => {
+    now = dateAt('11T03:30:00Z');
+    const { client: first } = await employee('notice-first');
+    const { client: second } = await employee('notice-second');
+    const hr = request.agent(app);
+    await post(hr, 'auth/login', { email: 'hr@example.org', password: 'test-only-hr-password' }).expect(200);
+    const ordinaryDate = '2090-12-12';
+    const markedDate = '2090-12-13';
+    const save = (agent, date, options) => agent.put('/api/hr/work-calendar/' + date).set('Origin', origin).send(options);
+    const list = (agent) => agent.get('/api/notifications').expect(200).then(({ body }) => body.data.notifications);
+    const read = (agent, through) => agent.put('/api/notifications/read').set('Origin', origin).send({ through });
+
+    await request(app).get('/api/notifications').expect(401);
+    await read(request(app), now.getTime()).expect(401);
+    await read(first, now.getTime() + 1000).expect(400);
+    await save(first, markedDate, { workingDay: false, important: true }).expect(403);
+    await save(hr, ordinaryDate, { workingDay: true, reason: { text: 'Invalid' } }).expect(400);
+    await save(hr, ordinaryDate, { workingDay: true, reason: 'a'.repeat(241) }).expect(400);
+    await save(hr, ordinaryDate, { workingDay: true, important: 'true' }).expect(400);
+
+    const ordinary = await save(hr, ordinaryDate, { workingDay: true, reason: '  Coverage shift  ' }).expect(200);
+    expect(ordinary.body.data.day).toMatchObject({ reason: 'Coverage shift', important: false });
+    expect(await list(first)).toEqual([]);
+
+    await save(hr, markedDate, { workingDay: false, reason: 'Office maintenance', important: true }).expect(200);
+    const { body } = await first.get('/api/work-calendar').query({ month: '2090-12' }).expect(200);
+    expect(body.data.days).toContainEqual({
+      date: markedDate, workingDay: false, customized: true, reason: 'Office maintenance', important: true,
+    });
+    const original = now.getTime();
+    expect(await list(first)).toEqual([
+      { date: markedDate, workingDay: false, reason: 'Office maintenance', publishedAt: original, unread: true },
+    ]);
+    await read(first, original).expect(204);
+    expect(await list(first)).toEqual([expect.objectContaining({ unread: false })]);
+    expect(await list(second)).toEqual([expect.objectContaining({ unread: true })]);
+
+    now = dateAt('11T03:31:00Z');
+    await save(hr, markedDate, { workingDay: true, reason: 'Maintenance completed', important: true }).expect(200);
+    await read(first, original).expect(204);
+    expect(await list(first)).toEqual([expect.objectContaining({ workingDay: true, reason: 'Maintenance completed', unread: true })]);
+    await read(first, now.getTime()).expect(204);
+    await read(first, original).expect(204);
+    expect(await list(first)).toEqual([expect.objectContaining({ unread: false })]);
+
+    await save(hr, markedDate, { workingDay: true, reason: 'Maintenance completed', important: false }).expect(200);
+    expect(await list(second)).toEqual([]);
+    await save(hr, markedDate, { workingDay: true, important: true }).expect(200);
+    await hr.delete('/api/hr/work-calendar/' + markedDate).set('Origin', origin).expect(200);
+    expect(await list(second)).toEqual([]);
+  }, 15000);
 });
