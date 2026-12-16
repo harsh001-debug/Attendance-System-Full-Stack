@@ -12,21 +12,36 @@ function signupMessage(code) {
   };
 }
 
-function createResendMailer({ apiKey, from }) {
-  return async ({ email, code }) => {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `AttendFlow <${from}>`, to: [email], ...signupMessage(code) }),
-      signal: AbortSignal.timeout(10_000),
-      redirect: 'error',
-    });
-    await response.body?.cancel();
-    if (!response.ok) throw new Error(`Resend returned HTTP ${response.status}.`);
-  };
+async function sendEmailRequest(provider, url, body, headers) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
+  });
+  await response.body?.cancel();
+  if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
 }
 
-export function createSignupMailer({ resend, smtp }) {
+function createEmailJsMailer({ serviceId, templateId, publicKey, privateKey }) {
+  return ({ email, code }) => sendEmailRequest('EmailJS', 'https://api.emailjs.com/api/v1.0/email/send', {
+    service_id: serviceId,
+    template_id: templateId,
+    user_id: publicKey,
+    accessToken: privateKey,
+    template_params: { to_email: email, ...signupMessage(code) },
+  });
+}
+
+function createResendMailer({ apiKey, from }) {
+  return ({ email, code }) => sendEmailRequest('Resend', 'https://api.resend.com/emails', {
+    from: `AttendFlow <${from}>`, to: [email], ...signupMessage(code),
+  }, { Authorization: `Bearer ${apiKey}` });
+}
+
+export function createSignupMailer({ emailjs, resend, smtp }) {
+  if (emailjs) return createEmailJsMailer(emailjs);
   if (resend) return createResendMailer(resend);
   if (!smtp) return null;
 

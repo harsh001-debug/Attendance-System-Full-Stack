@@ -64,6 +64,19 @@ describe('HTTP boundaries', () => {
       .toMatchObject({ resend: { apiKey: 'test-key', from: 'signup@example.org' }, smtp: null });
   });
 
+  it('prefers EmailJS when configured and requires a server key', () => {
+    const env = {
+      MONGODB_URI: 'mongodb://127.0.0.1/attendflow', JWT_SECRET: config.jwtSecret, APP_ORIGIN: origin,
+      EMAILJS_SERVICE_ID: 'service_test', EMAILJS_TEMPLATE_ID: 'template_test', EMAILJS_PUBLIC_KEY: 'test-public',
+      RESEND_API_KEY: 'test-resend-key', RESEND_FROM: 'signup@example.org', SMTP_HOST: 'smtp.example.org',
+    };
+    expect(() => loadConfig(env)).toThrow('EMAILJS_PRIVATE_KEY');
+    expect(loadConfig({ ...env, EMAILJS_PRIVATE_KEY: 'test-private' })).toMatchObject({
+      emailjs: { serviceId: 'service_test', templateId: 'template_test', publicKey: 'test-public', privateKey: 'test-private' },
+      resend: null, smtp: null,
+    });
+  });
+
   it.each([
     { RESEND_API_KEY: 'test-key' },
     { RESEND_FROM: 'signup@example.org' },

@@ -197,6 +197,38 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
     }
   });
 
+  it('sends a signup code through EmailJS and allows registration with that code', async () => {
+    const fields = profile('emailjs-signup');
+    const emailjs = { serviceId: 'service_test', templateId: 'template_test', publicKey: 'test-public', privateKey: 'test-private' };
+    const client = request(createApp({ ...config, emailjs }, { clock: () => new Date(now) }));
+    const fetchEmail = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('Provider error', { status: 429 }))
+      .mockResolvedValueOnce(new Response('OK'));
+
+    try {
+      await post(client, 'auth/register/code', fields)
+        .expect(503, { message: 'We could not send an email code. Please try again.' });
+      const { body } = await post(client, 'auth/register/code', fields).expect(202);
+      expect(body.data).not.toHaveProperty('code');
+      expect(fetchEmail).toHaveBeenCalledTimes(2);
+      const [url, options] = fetchEmail.mock.calls[1];
+      expect(url).toBe('https://api.emailjs.com/api/v1.0/email/send');
+      expect(options).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/json' } });
+      const payload = JSON.parse(options.body);
+      expect(payload).toMatchObject({
+        service_id: emailjs.serviceId, template_id: emailjs.templateId, user_id: emailjs.publicKey,
+        accessToken: emailjs.privateKey,
+        template_params: { to_email: fields.email, subject: 'Your AttendFlow verification code' },
+      });
+      const code = payload.template_params.text.match(/verification code is (\d{6})\./)?.[1];
+      expect(code).toMatch(/^\d{6}$/);
+      await post(client, 'auth/register', { ...fields, challengeId: body.data.challengeId, code }).expect(201);
+    } finally {
+      fetchEmail.mockRestore();
+      await User.deleteOne({ email: fields.email });
+    }
+  });
+
   it('rejects invalid login credentials', async () => {
     await post(request(app), 'auth/login', { email: 'hr@example.org', password: 'wrong' }).expect(401);
   });

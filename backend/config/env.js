@@ -4,6 +4,19 @@ import { isEmail } from '../utils/validation.js';
 
 dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)), quiet: true });
 
+function emailJsConfig(env) {
+  const serviceId = env.EMAILJS_SERVICE_ID?.trim();
+  const templateId = env.EMAILJS_TEMPLATE_ID?.trim();
+  const publicKey = env.EMAILJS_PUBLIC_KEY?.trim();
+  const privateKey = env.EMAILJS_PRIVATE_KEY?.trim();
+  const settings = [serviceId, templateId, publicKey, privateKey];
+  if (!settings.some(Boolean)) return null;
+  if (!settings.every(Boolean)) {
+    throw new Error('Set EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, EMAILJS_PUBLIC_KEY, and EMAILJS_PRIVATE_KEY.');
+  }
+  return { serviceId, templateId, publicKey, privateKey };
+}
+
 function resendConfig(env) {
   const apiKey = env.RESEND_API_KEY?.trim();
   const from = env.RESEND_FROM?.trim();
@@ -51,9 +64,10 @@ export function loadConfig(env = process.env) {
   const hrSignupEmails = (env.HR_SIGNUP_EMAILS ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
   if (hrSignupEmails.some((email) => !isEmail(email))) throw new Error('HR_SIGNUP_EMAILS must contain valid email addresses.');
 
-  const resend = resendConfig(env);
+  const emailjs = emailJsConfig(env);
+  const resend = emailjs ? null : resendConfig(env);
   return {
     production, onRender, port, mongoUri, jwtSecret, origin: origin.origin, hrSignupEmails,
-    resend, smtp: resend ? null : smtpConfig(env),
+    emailjs, resend, smtp: (emailjs || resend) ? null : smtpConfig(env),
   };
 }
