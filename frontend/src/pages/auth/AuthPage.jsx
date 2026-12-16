@@ -1,3 +1,4 @@
+import { CalendarDays, Clock3 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Success } from '../../components/Feedback.jsx';
@@ -10,11 +11,11 @@ const workspaces = [
 ];
 
 const sampleWeek = [
-  { day: 'Mon', date: 14, status: 'Present' },
-  { day: 'Tue', date: 15, status: 'Present' },
-  { day: 'Wed', date: 16, status: 'Today' },
-  { day: 'Thu', date: 17, status: 'Scheduled' },
-  { day: 'Fri', date: 18, status: 'Scheduled' },
+  { day: 'Mon', status: 'Present', duration: '8h' },
+  { day: 'Tue', status: 'Present', duration: '8h' },
+  { day: 'Wed', status: 'In progress', duration: '4h 30m' },
+  { day: 'Thu', status: 'Scheduled' },
+  { day: 'Fri', status: 'Scheduled' },
 ];
 
 function workspaceUrl(path, role) {
@@ -26,14 +27,23 @@ function WorkweekPreview() {
     <div className="auth-overview-content">
       <h2 id="auth-overview-heading">Attendance at a glance</h2>
       <figure className="auth-week">
-        <figcaption>Sample work week</figcaption>
+        <figcaption>
+          <span className="auth-week-icon"><CalendarDays size={18} aria-hidden="true" /></span>
+          Sample work week
+        </figcaption>
         <ul className="auth-week-days" role="list">
-          {sampleWeek.map(({ day, date, status }) => <li key={day} data-status={status}>
-            <span>{day}</span>
-            <strong>{date}</strong>
-            <small>{status}</small>
+          {sampleWeek.map(({ day, duration, status }) => <li key={day} data-status={status}>
+            <span className="auth-day-label">{day}</span>
+            <span className="auth-day-track" aria-hidden="true"><span /></span>
+            <span className="auth-day-summary">
+              {duration && <strong>{duration}</strong>}
+              <small>{status}</small>
+            </span>
           </li>)}
         </ul>
+        <div className="auth-week-total">
+          <Clock3 size={16} aria-hidden="true" /> Hours recorded <strong>20h 30m</strong>
+        </div>
       </figure>
     </div>
   </aside>;
@@ -62,7 +72,7 @@ export default function AuthPage({ registration = false }) {
   const role = search.get('role') === 'hr' ? 'HR' : 'EMPLOYEE';
 
   return <main className="auth-shell">
-    <div className={registration ? 'auth-layout' : 'auth-layout auth-layout-split'}>
+    <div className="auth-layout">
       <section className="auth-form" aria-labelledby="auth-heading">
         <header className="auth-intro">
           <h1 id="auth-heading">{registration ? 'Create an account' : 'Sign in'}</h1>
@@ -87,7 +97,7 @@ export default function AuthPage({ registration = false }) {
           </Link>
         </p>
       </section>
-      {!registration && <WorkweekPreview />}
+      <WorkweekPreview />
     </div>
   </main>;
 }

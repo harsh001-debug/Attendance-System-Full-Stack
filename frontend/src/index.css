@@ -205,49 +205,62 @@
     @apply grid min-h-dvh place-items-center px-4 py-8 sm:px-8 sm:py-12;
     background: radial-gradient(ellipse 85% 65% at 50% 0, #eae3fb, transparent), #f8f7fc;
   }
-  .auth-layout { @apply grid w-full min-w-0 max-w-md; }
+  .auth-layout { @apply grid w-full min-w-0 max-w-md gap-4; }
   .auth-form {
     @apply w-full min-w-0 rounded-3xl border border-line bg-white p-6 sm:p-9;
     box-shadow: 0 4px 12px #3320500a, 0 20px 56px #43326315;
   }
-  .auth-overview { @apply hidden; }
+  .auth-overview {
+    @apply relative isolate grid min-w-0 place-items-center overflow-hidden rounded-3xl px-5 py-7 sm:px-8 sm:py-9;
+    background: radial-gradient(ellipse at 100% 8%, #6346a4, transparent 75%), linear-gradient(150deg, #221735, #37235b);
+  }
+  .auth-overview::before {
+    content: "";
+    position: absolute;
+    right: -10rem;
+    bottom: -14rem;
+    z-index: -1;
+    width: 35rem;
+    aspect-ratio: 1;
+    background: repeating-radial-gradient(circle, transparent 0 25px, #ede2ff24 26px 27px);
+    mask-image: linear-gradient(140deg, transparent 18%, #000 65%);
+  }
+  .auth-overview-content { @apply grid w-full min-w-0 max-w-sm gap-4 sm:gap-6; }
+  .auth-overview h2 {
+    @apply max-w-[16ch] leading-[1.1] font-semibold tracking-[-0.045em] text-balance text-white;
+    font-size: clamp(1.65rem, 3.4vw, 3rem);
+  }
+  .auth-week {
+    @apply min-w-0 rounded-2xl border border-white/40 bg-[#fbfaff] p-4 sm:p-5;
+    box-shadow: 0 18px 42px #180d3966;
+  }
+  .auth-week figcaption { @apply mb-3 flex items-center gap-2.5 text-sm font-semibold text-ink; }
+  .auth-week-icon { @apply grid size-9 shrink-0 place-items-center rounded-[0.65rem] bg-[#eee7fc] text-brand; }
+  .auth-week-days { @apply grid gap-1; }
+  .auth-week-days li {
+    @apply grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-2 rounded-lg px-2 py-2 text-xs sm:grid-cols-[2.25rem_minmax(0,1fr)_6rem] sm:gap-3;
+  }
+  .auth-day-label { @apply font-semibold text-ink; }
+  .auth-day-track { @apply h-2 overflow-hidden rounded-full bg-[#eae3f6]; }
+  .auth-day-track > span { @apply block h-full rounded-full; }
+  .auth-day-summary { @apply grid justify-items-end gap-0.5 text-right; }
+  .auth-day-summary strong { @apply leading-none font-semibold tabular-nums text-ink; }
+  .auth-day-summary small { @apply text-[0.6875rem] leading-tight font-medium text-muted; }
+  .auth-week-days [data-status="Present"] .auth-day-track > span { @apply w-full bg-[#489881]; }
+  .auth-week-days [data-status="In progress"] { @apply bg-[#f0eaff]; }
+  .auth-week-days [data-status="In progress"] .auth-day-track > span { @apply w-[56.25%] bg-brand; }
+  .auth-week-days [data-status="Scheduled"] .auth-day-track { @apply border border-dashed border-[#d5c9e9] bg-transparent; }
+  .auth-week-total { @apply mt-3 flex items-center gap-2 border-t border-line pt-3 text-xs font-medium text-muted; }
+  .auth-week-total svg { @apply shrink-0 text-brand; }
+  .auth-week-total strong { @apply ml-auto text-sm font-semibold whitespace-nowrap tabular-nums text-ink; }
 
   @media (min-width: 64rem) {
-    .auth-layout-split {
-      @apply max-w-6xl grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)] rounded-[1.75rem] border border-line bg-white p-2.5;
+    .auth-layout {
+      @apply max-w-6xl grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)] gap-0 rounded-[1.75rem] border border-line bg-white p-2.5;
       box-shadow: 0 8px 20px #3320500a, 0 28px 72px #4332631a;
     }
-    .auth-layout-split .auth-form { @apply max-w-md self-center justify-self-center border-0 p-8 shadow-none xl:p-9; }
-    .auth-overview {
-      @apply relative isolate grid min-h-[36rem] place-items-center overflow-hidden rounded-[1.3rem] px-8 py-12 xl:px-12;
-      background: radial-gradient(ellipse at 100% 100%, #624b99, transparent 72%), linear-gradient(145deg, #211833, #39275e);
-    }
-    .auth-overview::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      background-image: linear-gradient(#e5d9ff20 1px, transparent 1px), linear-gradient(90deg, #e5d9ff20 1px, transparent 1px);
-      background-size: 30px 30px;
-      mask-image: linear-gradient(155deg, transparent 24%, #000 100%);
-    }
-    .auth-overview-content { @apply grid w-full max-w-lg gap-7; }
-    .auth-overview h2 {
-      @apply max-w-[14ch] leading-[1.08] font-semibold tracking-[-0.045em] text-balance text-white;
-      font-size: clamp(2.25rem, 3.2vw, 3.125rem);
-    }
-    .auth-week {
-      @apply rounded-2xl border border-white/40 bg-[#fbfaff] p-4 xl:p-5;
-      box-shadow: 0 18px 42px #1a112974;
-    }
-    .auth-week figcaption { @apply mb-3 text-sm font-semibold text-ink; }
-    .auth-week-days { @apply grid grid-cols-5 gap-1.5 xl:gap-2; }
-    .auth-week-days li { @apply grid min-w-0 justify-items-center gap-1.5 rounded-lg border border-line bg-white px-0.5 py-3 text-muted; }
-    .auth-week-days span { @apply text-xs font-medium; }
-    .auth-week-days strong { @apply text-lg leading-none font-semibold tabular-nums text-ink; }
-    .auth-week-days small { @apply max-w-full text-center text-[0.6875rem] leading-tight font-semibold wrap-anywhere; }
-    .auth-week-days [data-status="Present"] { @apply border-[#d3e9df] bg-[#edf7f2] text-[#24614b]; }
-    .auth-week-days [data-status="Today"] { @apply border-[#c4b2f4] bg-[#eee8ff] text-[#5136b2]; }
+    .auth-form { @apply max-w-md self-center justify-self-center border-0 p-8 shadow-none xl:p-9; }
+    .auth-overview { @apply min-h-[35rem] rounded-[1.3rem] px-10 py-12 xl:px-12; }
   }
 
   .auth-intro p { @apply mt-2 text-sm leading-relaxed text-muted; }
