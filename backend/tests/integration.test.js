@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { connectDatabase } from '../config/database.js';
 import User from '../models/User.js';
@@ -157,6 +157,43 @@ describe.skipIf(!uri)('API with isolated MongoDB', () => {
       expect(body.data.resendAt).toBe(new Date(start.getTime() + 60_000).toISOString());
     } finally {
       now = start;
+    }
+  });
+
+  it('allows another signup code request after a failed Resend delivery', async () => {
+    const fields = profile('resend-signup');
+    const resendApp = createApp({ ...config, resend: { apiKey: 'test-key', from: 'signup@example.org' } }, {
+      clock: () => new Date(now),
+    });
+    const client = request(resendApp);
+    const fetchEmail = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ message: 'Internal provider detail' }, { status: 429 }))
+      .mockResolvedValueOnce(Response.json({ id: 'test-email-id' }));
+
+    try {
+      await post(client, 'auth/register/code', fields)
+        .expect(503, { message: 'We could not send an email code. Please try again.' });
+      expect(await SignupChallenge.exists({ _id: fields.email })).toBeNull();
+
+      const { body } = await post(client, 'auth/register/code', fields).expect(202);
+      expect(body.data).not.toHaveProperty('code');
+      expect(fetchEmail).toHaveBeenCalledTimes(2);
+      const [url, options] = fetchEmail.mock.calls[1];
+      expect(url).toBe('https://api.resend.com/emails');
+      expect(options).toMatchObject({
+        method: 'POST', headers: { Authorization: 'Bearer test-key', 'Content-Type': 'application/json' },
+        signal: expect.any(AbortSignal),
+      });
+      const message = JSON.parse(options.body);
+      expect(message).toMatchObject({
+        from: 'AttendFlow <signup@example.org>', to: [fields.email], subject: 'Your AttendFlow verification code',
+      });
+      const code = message.text.match(/verification code is (\d{6})\./)?.[1];
+      expect(code).toMatch(/^\d{6}$/);
+      await post(client, 'auth/register', { ...fields, challengeId: body.data.challengeId, code }).expect(201);
+    } finally {
+      fetchEmail.mockRestore();
+      await User.deleteOne({ email: fields.email });
     }
   });
 

@@ -56,6 +56,24 @@ describe('HTTP boundaries', () => {
     await code().send({ email: 'valid@example.org', role: 'UNKNOWN' }).expect(400);
   });
 
+  it('prefers Resend when configured and keeps SMTP available', () => {
+    const env = { MONGODB_URI: 'mongodb://127.0.0.1/attendflow', JWT_SECRET: config.jwtSecret, APP_ORIGIN: origin };
+    const smtp = { SMTP_HOST: 'smtp.example.org', SMTP_USER: 'mail@example.org', SMTP_PASSWORD: 'test-password' };
+    expect(loadConfig({ ...env, ...smtp })).toMatchObject({ resend: null, smtp: { host: 'smtp.example.org' } });
+    expect(loadConfig({ ...env, ...smtp, RESEND_API_KEY: 'test-key', RESEND_FROM: 'signup@example.org' }))
+      .toMatchObject({ resend: { apiKey: 'test-key', from: 'signup@example.org' }, smtp: null });
+  });
+
+  it.each([
+    { RESEND_API_KEY: 'test-key' },
+    { RESEND_FROM: 'signup@example.org' },
+    { RESEND_API_KEY: 'test-key', RESEND_FROM: 'invalid-address' },
+  ])('rejects incomplete or invalid Resend configuration', (resendEnv) => {
+    expect(() => loadConfig({
+      MONGODB_URI: 'mongodb://127.0.0.1/attendflow', JWT_SECRET: config.jwtSecret, APP_ORIGIN: origin, ...resendEnv,
+    })).toThrow('Set RESEND_API_KEY and a valid RESEND_FROM email address.');
+  });
+
   it('limits repeated invalid sign-in attempts', async () => {
     const throttled = request(createApp(config));
     for (let attempt = 0; attempt < 15; attempt++) {

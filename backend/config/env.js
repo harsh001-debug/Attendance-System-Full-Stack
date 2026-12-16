@@ -4,6 +4,16 @@ import { isEmail } from '../utils/validation.js';
 
 dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)), quiet: true });
 
+function resendConfig(env) {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  const from = env.RESEND_FROM?.trim();
+  if (!apiKey && !from) return null;
+  if (!apiKey || !isEmail(from)) {
+    throw new Error('Set RESEND_API_KEY and a valid RESEND_FROM email address.');
+  }
+  return { apiKey, from };
+}
+
 function smtpConfig(env) {
   const host = env.SMTP_HOST?.trim();
   const user = env.SMTP_USER?.trim();
@@ -41,5 +51,9 @@ export function loadConfig(env = process.env) {
   const hrSignupEmails = (env.HR_SIGNUP_EMAILS ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
   if (hrSignupEmails.some((email) => !isEmail(email))) throw new Error('HR_SIGNUP_EMAILS must contain valid email addresses.');
 
-  return { production, onRender, port, mongoUri, jwtSecret, origin: origin.origin, hrSignupEmails, smtp: smtpConfig(env) };
+  const resend = resendConfig(env);
+  return {
+    production, onRender, port, mongoUri, jwtSecret, origin: origin.origin, hrSignupEmails,
+    resend, smtp: resend ? null : smtpConfig(env),
+  };
 }

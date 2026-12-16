@@ -10,7 +10,7 @@ import { createSignupMailer } from './services/email.js';
 const dist = fileURLToPath(new URL('../frontend/dist/', import.meta.url));
 
 export function createApp(config, {
-  clock = () => new Date(), serveClient = config.production, sendCode = createSignupMailer(config.smtp),
+  clock = () => new Date(), serveClient = config.production, sendCode = createSignupMailer(config),
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
