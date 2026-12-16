@@ -13,6 +13,7 @@ AttendFlow is an employee attendance management system built for a MERN technica
 | Work calendar | Shared work schedule with organization-wide date changes managed by HR |
 | HR dashboard | Live organization metrics, employee directory, attendance filters, and per-employee reports |
 | Employee dashboard | Time clock, monthly totals and chart, recent records, and filterable history |
+| Performance | Weekly and monthly work-hours rankings in both workspaces, with monthly employee recognition |
 | Attendance status tracking | Recorded and date-derived statuses, late flags, and review flags for older open sessions |
 
 ## Stack and architecture
@@ -35,14 +36,14 @@ flowchart LR
 ```
 
 ```text
-client/
+frontend/
   src/components/          Layout, tables, charts, filters and feedback
   src/pages/               Auth, employee and HR pages
   src/context/             Session provider and hook
   src/services/            Axios API calls
   src/hooks/               Cancellable requests
   src/utils/               Date, time and duration display
-server/
+backend/
   config/                  Environment, MongoDB and attendance policy
   models/                  User and Attendance schemas
   controllers/             HTTP request handlers
@@ -57,13 +58,13 @@ server/
 
 ## Getting started
 
-Use Node.js 22.12+ in the 22.x series or Node.js 24+, npm, and a running MongoDB instance. Install dependencies from the root.
+Use Node.js 22.12+ in the 22.x series or Node.js 24.x, npm, and a running MongoDB instance. Install dependencies from the root.
 
 ```sh
-npm install
+npm ci
 ```
 
-Copy `server/.env.example` to `server/.env`, then fill in the values below. To generate a JWT secret locally, run `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+Copy `backend/.env.example` to `backend/.env`, then fill in the values below. To generate a JWT secret locally, run `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
 
 | Variable | Value |
 | --- | --- |
@@ -71,7 +72,7 @@ Copy `server/.env.example` to `server/.env`, then fill in the values below. To g
 | `NODE_ENV` | `development` locally. Set `production` behind HTTPS |
 | `MONGODB_URI` | Local example `mongodb://127.0.0.1:27017/attendflow` or a MongoDB Atlas URI |
 | `JWT_SECRET` | Unique secret with at least 32 bytes |
-| `APP_ORIGIN` | Browser origin. Use `http://localhost:5173` for the default Vite server |
+| `APP_ORIGIN` | Browser origin. Use `http://localhost:5173` for the default Vite server. On Render it defaults to the assigned public HTTPS URL. |
 | `HR_NAME`, `HR_EMAIL`, `HR_PASSWORD` | Required for the HR seed. Use a fresh email and a strong password of 8 characters or more and at most 72 bytes |
 | `HR_SIGNUP_EMAILS` | Comma-separated list of work emails authorized to create HR accounts. An empty list disables HR signup. |
 | `SMTP_HOST`, `SMTP_PORT` | SMTP provider hostname and port. Defaults to 587 with required STARTTLS. Port 465 uses TLS from the start. |
@@ -87,11 +88,11 @@ npm run dev
 
 Visit `http://localhost:5173` and choose Employee or HR. For a new account, request a code, enter the six-digit code from your inbox, and complete your profile. AttendFlow shows your employee ID after registration. Use your work email or employee ID with your AttendFlow password to sign in. HR signup requires an email in `HR_SIGNUP_EMAILS`. An existing account can sign in through its matching workspace while SMTP is offline or unconfigured. The optional HR seed can be repeated safely and preserves the password of an existing HR account.
 
-For Atlas, set `MONGODB_URI` to the cluster connection string with the database name and authorize the application host in Atlas. Changing the URI switches the database. If you need existing local attendance and accounts in Atlas, migrate that data separately. Keep real database and SMTP credentials in `server/.env` and restart the API after updating it.
+For Atlas, set `MONGODB_URI` to the cluster connection string with the database name and authorize the application host in Atlas. Changing the URI switches the database. If you need existing local attendance and accounts in Atlas, migrate that data separately. Keep local database and SMTP credentials in `backend/.env` and restart the API after updating it.
 
 Vite proxies `/api` to `http://localhost:5000`. If you change the API port, set the process variable `ATTENDFLOW_API_TARGET` to the API URL before running Vite.
 
-For local production-build verification, keep `NODE_ENV=development` and set `APP_ORIGIN=http://localhost:5000` in `server/.env`. For a deployed instance, set `NODE_ENV=production` and set `APP_ORIGIN` to the public HTTPS origin. Terminate TLS in front of Express.
+For local production-build verification, keep `NODE_ENV=development` and set `APP_ORIGIN=http://localhost:5000` in `backend/.env`. For production outside Render, set `NODE_ENV=production`, set `APP_ORIGIN` to the public HTTPS origin, and terminate TLS in front of Express.
 
 ```sh
 npm run build
@@ -99,6 +100,28 @@ npm start
 ```
 
 Express serves the assets and handles React Router refreshes. API requests continue to use the `/api` namespace.
+
+## Deploy to Render
+
+React and Express run on one Render Web Service. Express serves `frontend/dist` alongside `/api`, so the browser can use the same HTTPS origin for the site and its session cookie. [Render Web Services](https://render.com/docs/web-services)
+
+1. Create a MongoDB Atlas cluster and a database user with `readWrite` access to the application database. Copy its connection string with the database name included, such as `attendflow`. [Atlas connection guide](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/)
+2. Commit and push the project so `render.yaml`, `package.json`, and `package-lock.json` are at the Git repository root. `node_modules`, `dist`, coverage, logs, and `backend/.env` are ignored. In Render, select **New → Blueprint**, connect the repository, and enter the Atlas connection string as `MONGODB_URI`. The Blueprint creates a Free Node Web Service and generates `JWT_SECRET`. [Render Blueprints](https://render.com/docs/infrastructure-as-code)
+3. In the service, open **Connect → Outbound** and add the displayed IP ranges to the Atlas project’s IP access list. Redeploy if the first start ran before Atlas allowed the connection. Keep the connection string and other secrets in Render’s **Environment** settings. [Render outbound IPs](https://render.com/docs/outbound-ip-addresses) · [Atlas IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/)
+4. For signup codes, add `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` for your SMTP provider. The Blueprint uses port `2525`, so choose a provider that supports STARTTLS on that port, such as Mailgun. Render Free blocks outbound ports `25`, `465`, and `587`. If your provider requires `465` or `587`, set a paid plan and the provider’s `SMTP_PORT` in `render.yaml` before syncing. To enable HR self-registration, add approved email addresses to `HR_SIGNUP_EMAILS`. [Render SMTP limits](https://render.com/docs/free#other-limitations) · [Mailgun SMTP settings](https://documentation.mailgun.com/docs/mailgun/user-manual/sending-messages/send-smtp)
+5. Open the service HTTPS URL and confirm `/api/health` returns HTTP 200. Request a signup code to check email delivery. Render supplies `PORT`, and the application uses `RENDER_EXTERNAL_URL` as its default browser origin. If you use a custom domain, set `APP_ORIGIN` to its exact HTTPS origin and open the site at that address. [Render environment variables](https://render.com/docs/environment-variables)
+
+To create the service manually, use these settings. Supply `MONGODB_URI`, `NODE_ENV=production`, and a `JWT_SECRET` of at least 32 bytes. For signup, supply your SMTP settings, including `SMTP_PORT=2525` for the Free plan.
+
+| Setting | Value |
+| --- | --- |
+| Service type and runtime | Web Service, Node |
+| Root Directory | Leave blank to use the Git repository root |
+| Build Command | `npm ci --include=dev && npm run build` |
+| Start Command | `npm start` |
+| Health Check Path | `/api/health` |
+
+The Free plan spins the service down after inactivity. The next request can take longer while the service starts. [Render Free plan](https://render.com/docs/free)
 
 ## Data and authentication
 
@@ -117,11 +140,13 @@ Signup requires a single-use, role-bound email code that expires after ten minut
 
 ## Attendance policy
 
-Policy lives in `server/config/policy.js`. The default business timezone is Asia/Kolkata. The default workweek is Monday–Friday, with a 09:00–17:00 shift and a 15-minute arrival grace period.
+Policy lives in `backend/config/policy.js`. The default business timezone is Asia/Kolkata. The default workweek is Monday–Friday, with a 09:00–17:00 shift and a 15-minute arrival grace period.
 
 HR can open **Work calendar**, select a date, and save **Working day** or **Day off** for the organization. **Use default schedule** restores the weekday rule for that date. Employees can view the shared calendar in their workspace. Select a date to read its reason. Today’s reason also appears in the time clock. The time clock, attendance reports, and automatic leave calculations follow the effective schedule. A day off with no attendance record has zero automatic deduction. Schedule edits preserve recorded hours, allow open sessions to be checked out, and preserve any manual leave deductions already set by HR.
 
 HR can add a reason of up to 240 characters and select **Mark as important** when saving a working day or day off. The notification bell shows the 20 latest important calendar updates and links to their dates. Read status belongs to the signed-in account. Clearing importance or restoring the default schedule removes the date’s notification.
+
+**Performance** ranks employees by completed attendance minutes across Monday–Sunday weeks or calendar months in the business timezone. An overnight shift counts toward its check-in date. Once a month ends and its open sessions are checked out, the next employee notification refresh publishes recognition for everyone tied for the most hours. Employees receive the announcement in the notification bell, and each winner sees a congratulatory dialog until they dismiss it.
 
 1. Check-in uses the server's current instant, records the local business date, and marks late arrivals after 09:15:00. An existing same-day record or an open session causes a conflict.
 2. Check-out finds the open session even after midnight. A conditional update requires the same session to remain open and the new timestamp to be later than check-in. Hours are `Math.floor((checkOut - checkIn) / 60000)` completed minutes.
@@ -154,8 +179,10 @@ Success responses use `{ data: ... }`, errors use `{ message: ... }`, and logout
 | POST | `/api/auth/logout` | Revokes the current session and clears its cookie |
 | GET | `/api/auth/me` | Signed in |
 | GET | `/api/work-calendar` | Signed in, optional `month` |
-| GET | `/api/notifications` | Signed in, returns important calendar updates with their read status |
+| GET | `/api/performance` | Signed in, optional `period` (`week` or `month`) and `date` (`YYYY-MM-DD` within the period) |
+| GET | `/api/notifications` | Signed in, returns calendar updates and, for employees, monthly recognition and any pending congratulation |
 | PUT | `/api/notifications/read` | Signed in, marks updates published through the supplied `through` timestamp in epoch milliseconds as read |
+| PUT | `/api/notifications/recognition/:month` | Employee, dismisses their congratulatory dialog for the given `YYYY-MM` |
 | POST | `/api/attendance/check-in` | Employee |
 | POST | `/api/attendance/check-out` | Employee |
 | GET | `/api/attendance/today` | Employee |

@@ -1,6 +1,6 @@
 # AttendFlow
 
-- Use JavaScript ES modules and the existing npm workspaces. Keep UI in `client/src` and HTTP, persistence, and attendance policy in `server`.
+- Use JavaScript ES modules and the existing npm workspaces. Keep UI in `frontend/src` and HTTP, persistence, and attendance policy in `backend`.
 - Keep routes, middleware, controllers, services, and models focused on their own responsibilities. Validate request values before building queries and keep attendance calculations in server services.
 - Derive business dates through the policy timezone. Keep UTC timestamps and preserve both uniqueness constraints on Attendance.
 - Use relative `/api` calls from React. Keep protected routes and backend role checks aligned.

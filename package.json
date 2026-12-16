@@ -3,19 +3,19 @@
   "version": "1.0.0",
   "private": true,
   "workspaces": [
-    "client",
-    "server"
+    "frontend",
+    "backend"
   ],
   "engines": {
-    "node": "^22.12.0 || >=24"
+    "node": "^22.12.0 || ^24.0.0"
   },
   "scripts": {
-    "dev": "concurrently -k -n api,web \"npm run dev -w server\" \"npm run dev -w client\"",
-    "build": "npm run build -w client",
-    "start": "npm start -w server",
+    "dev": "concurrently -k -n api,web \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w frontend",
+    "start": "npm start -w backend",
     "lint": "eslint .",
-    "test": "npm test -w server",
-    "seed": "npm run seed -w server",
+    "test": "npm test -w backend",
+    "seed": "npm run seed -w backend",
     "scan": "aislop scan"
   },
   "overrides": {

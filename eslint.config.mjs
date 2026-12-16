@@ -6,9 +6,9 @@ import hooks from 'eslint-plugin-react-hooks';
 export default [
   { ignores: ['**/dist/**', '**/coverage/**', '.aislop/**'] },
   js.configs.recommended,
-  { files: ['server/**/*.js', 'client/vite.config.js'], languageOptions: { globals: globals.node } },
+  { files: ['backend/**/*.js', 'frontend/vite.config.js'], languageOptions: { globals: globals.node } },
   {
-    files: ['client/src/**/*.{js,jsx}'],
+    files: ['frontend/src/**/*.{js,jsx}'],
     languageOptions: { globals: globals.browser, parserOptions: { ecmaFeatures: { jsx: true } } },
     plugins: { react, 'react-hooks': hooks },
     rules: { 'react/jsx-uses-vars': 'error', ...hooks.configs.recommended.rules },
